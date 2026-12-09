@@ -16,6 +16,19 @@ does not establish SQL permissions, SMO connectivity or later service readiness.
 The account checkpoint has a bounded probe budget; installation and the complete
 resource suite retain their existing job timeout behavior.
 
+Immediately after each selected engine installation, setup checks integrated SQL
+access for the configured installer and SQL administrator identities. Both must
+have the administrative membership required by the resource tests. The check
+runs before the instance is deliberately stopped and before later installation
+or resource work. Skipped default and named instances are handled independently.
+
+The SQL check uses native Windows impersonation and a fixed read-only query,
+without adding grants or changing SQL configuration. It establishes SQL login
+and role membership, not compatibility with every version-specific SMO/RMO API.
+Connections are not pooled or retried. A separate owned process bounds each
+checkpoint, including blocked native calls; credential input stays in a private
+pipe. Successful hosted matrix execution remains necessary to establish compatibility.
+
 Each phase runs in a fresh worker process so test assemblies and module state are
 not carried into the next build invocation. Workers are stopped and removed when
 the phase completes or fails. The runner can be dot-sourced by build task discovery

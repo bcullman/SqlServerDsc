@@ -121,7 +121,8 @@ BeforeAll {
     . $configFile
 
     Assert-SqlIntegrationConfiguration -ConfigurationData $ConfigurationData `
-        -SkipDatabaseEngineInstance:([System.Boolean] $env:SKIP_DATABASE_ENGINE_INSTANCE)
+        -SkipDatabaseEngineInstance:([System.Boolean] $env:SKIP_DATABASE_ENGINE_INSTANCE) `
+        -SkipDatabaseEngineDefaultInstance:([System.Boolean] $env:SKIP_DATABASE_ENGINE_DEFAULT_INSTANCE)
 
     $accountPath = Join-Path -Path $TestDrive -ChildPath 'Accounts'
     $null = DSC_SqlSetup_CreateAccounts_Config -OutputPath $accountPath -ConfigurationData $ConfigurationData
@@ -136,7 +137,8 @@ BeforeAll {
     }
 
     Invoke-SqlIntegrationAccountPreflight -ConfigurationData $ConfigurationData `
-        -SkipDatabaseEngineInstance:([System.Boolean] $env:SKIP_DATABASE_ENGINE_INSTANCE) -Verbose
+        -SkipDatabaseEngineInstance:([System.Boolean] $env:SKIP_DATABASE_ENGINE_INSTANCE) `
+        -SkipDatabaseEngineDefaultInstance:([System.Boolean] $env:SKIP_DATABASE_ENGINE_DEFAULT_INSTANCE) -Verbose
 
     # Download SQL Server media
     if (-not (Test-Path -Path $ConfigurationData.AllNodes.ImagePath))
@@ -310,6 +312,8 @@ Describe "$($script:dscResourceName)_Integration" -Tag @('Integration_SQL2016', 
             }
 
             $null = Start-DscConfiguration @startDscConfigurationParameters
+
+            Invoke-SqlIntegrationSqlPreflight -ConfigurationData $ConfigurationData -InstanceType 'Named' -Verbose
         } -ErrorVariable itBlockError
 
         It 'Should be able to call Get-DscConfiguration without throwing' {
@@ -469,6 +473,8 @@ Describe "$($script:dscResourceName)_Integration" -Tag @('Integration_SQL2016', 
             }
 
             $null = Start-DscConfiguration @startDscConfigurationParameters
+
+            Invoke-SqlIntegrationSqlPreflight -ConfigurationData $ConfigurationData -InstanceType 'Default' -Verbose
         } -ErrorVariable itBlockError
 
         It 'Should be able to call Get-DscConfiguration without throwing' {

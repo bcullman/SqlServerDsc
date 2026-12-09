@@ -81,7 +81,27 @@ Describe 'SQL integration prerequisite configuration' {
         $configurationData.AllNodes[0].Remove('DatabaseEngineDefaultInstanceName')
         $configurationData.AllNodes[0].Remove('DatabaseEngineNamedInstanceName')
 
+        Assert-SqlIntegrationConfiguration -ConfigurationData $configurationData `
+            -SkipDatabaseEngineInstance -SkipDatabaseEngineDefaultInstance
+    }
+
+    It 'Allows a skipped default target while still validating the named target' {
+        $configurationData.AllNodes[0].Remove('DatabaseEngineDefaultInstanceName')
+
+        Assert-SqlIntegrationConfiguration -ConfigurationData $configurationData -SkipDatabaseEngineDefaultInstance
+    }
+
+    It 'Allows a skipped named target while still validating the default target' {
+        $configurationData.AllNodes[0].Remove('DatabaseEngineNamedInstanceName')
+
         Assert-SqlIntegrationConfiguration -ConfigurationData $configurationData -SkipDatabaseEngineInstance
+    }
+
+    It 'Does not hide a missing active default target when only the named target is skipped' {
+        $configurationData.AllNodes[0].Remove('DatabaseEngineDefaultInstanceName')
+
+        { Assert-SqlIntegrationConfiguration -ConfigurationData $configurationData -SkipDatabaseEngineInstance } |
+            Should-Throw -ExceptionMessage '*DatabaseEngineDefaultInstanceName*'
     }
 }
 
