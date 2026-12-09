@@ -232,29 +232,14 @@ $SqlAgentServiceSecondaryCredential = New-Object `
 
 <#
     .SYNOPSIS
-        Setting up the dependencies to test installing SQL Server instances.
+        Creating integration accounts before downloading or mounting SQL media.
 #>
-Configuration DSC_SqlSetup_CreateDependencies_Config
+Configuration DSC_SqlSetup_CreateAccounts_Config
 {
     Import-DscResource -ModuleName 'xPSDesiredStateConfiguration' -ModuleVersion '9.1.0'
-    Import-DscResource -ModuleName 'StorageDsc' -ModuleVersion '5.1.0'
 
     node $AllNodes.NodeName
     {
-        MountImage 'MountIsoMedia'
-        {
-            ImagePath   = $Node.ImagePath
-            DriveLetter = $Node.DriveLetter
-            Ensure      = 'Present'
-        }
-
-        WaitForVolume WaitForMountOfIsoMedia
-        {
-            DriveLetter      = $Node.DriveLetter
-            RetryIntervalSec = 5
-            RetryCount       = 10
-        }
-
         xUser 'CreateSqlServicePrimaryAccount'
         {
             Ensure   = 'Present'
@@ -273,14 +258,14 @@ Configuration DSC_SqlSetup_CreateDependencies_Config
         {
             Ensure   = 'Present'
             UserName = Split-Path -Path $SqlServiceSecondaryCredential.UserName -Leaf
-            Password = $SqlServicePrimaryCredential
+            Password = $SqlServiceSecondaryCredential
         }
 
         xUser 'CreateSqlAgentServiceSecondaryAccount'
         {
             Ensure   = 'Present'
             UserName = Split-Path -Path $SqlAgentServiceSecondaryCredential.UserName -Leaf
-            Password = $SqlAgentServicePrimaryCredential
+            Password = $SqlAgentServiceSecondaryCredential
         }
 
         xUser 'CreateSqlInstallAccount'
@@ -302,6 +287,33 @@ Configuration DSC_SqlSetup_CreateDependencies_Config
             Ensure   = 'Present'
             UserName = Split-Path -Path $SqlAdministratorCredential.UserName -Leaf
             Password = $SqlAdministratorCredential
+        }
+    }
+}
+
+<#
+    .SYNOPSIS
+        Mounting SQL media and configuring installation dependencies.
+#>
+Configuration DSC_SqlSetup_CreateDependencies_Config
+{
+    Import-DscResource -ModuleName 'xPSDesiredStateConfiguration' -ModuleVersion '9.1.0'
+    Import-DscResource -ModuleName 'StorageDsc' -ModuleVersion '5.1.0'
+
+    node $AllNodes.NodeName
+    {
+        MountImage 'MountIsoMedia'
+        {
+            ImagePath   = $Node.ImagePath
+            DriveLetter = $Node.DriveLetter
+            Ensure      = 'Present'
+        }
+
+        WaitForVolume WaitForMountOfIsoMedia
+        {
+            DriveLetter      = $Node.DriveLetter
+            RetryIntervalSec = 5
+            RetryCount       = 10
         }
 
         xWindowsFeature 'NetFramework45'

@@ -14,44 +14,21 @@
         of a 30-second checkpoint budget for process cleanup. Probe errors are
         replaced with a sanitized phase failure rather than exposing remote details.
         The caller must terminate dependent work when the checkpoint throws.
+
+        Invoke-SqlIntegrationAccountPreflight validates setup/admin accounts using
+        interactive Windows logon, as required by DSC run-as. Service accounts use
+        network authentication to check their passwords before installation grants
+        service-logon rights. This does not verify SQL access or SMO impersonation.
+        Native token handles and unmanaged password buffers are always released.
 #>
-function Assert-SqlIntegrationConfiguration
+function Get-SqlIntegrationNode
 {
     [CmdletBinding()]
-    param
-    (
-        [Parameter(Mandatory = $true)]
-        [System.Object] $ConfigurationData,
-
-        [System.Management.Automation.SwitchParameter] $SkipDatabaseEngineInstance
-    )
-
-    $nodes = @($ConfigurationData.AllNodes | Where-Object -FilterScript {
-        $_.NodeName -ne '*'
-    })
-
-    if ($nodes.Count -eq 0)
-    {
-        throw 'No integration target node is configured.'
-    }
-
-    $requiredProperties = @('NodeName', 'SMOModuleName', 'SMOModuleVersion', 'ImagePath', 'DriveLetter')
-
-    foreach ($account in @('SqlInstall', 'SqlAdministrator', 'SqlServicePrimary',
-        'SqlAgentServicePrimary', 'SqlServiceSecondary', 'SqlAgentServiceSecondary'))
-    {
-        $requiredProperties += '{0}AccountUserName' -f $account
-        $requiredProperties += '{0}AccountPassword' -f $account
-    }
-
-    if (-not $SkipDatabaseEngineInstance)
-    {
-        $requiredProperties += 'DatabaseEngineDefaultInstanceName', 'DatabaseEngineNamedInstanceName'
-    }
+    param ([System.Object] $ConfigurationData)
 
     $defaults = $ConfigurationData.AllNodes | Where-Object -FilterScript { $_.NodeName -eq '*' }
 
-    foreach ($node in $nodes)
+    foreach ($node in @($ConfigurationData.AllNodes | Where-Object -FilterScript { $_.NodeName -ne '*' }))
     {
         $resolvedNode = @{}
 
@@ -78,6 +55,44 @@ function Assert-SqlIntegrationConfiguration
             }
         }
 
+        $resolvedNode
+    }
+}
+
+function Assert-SqlIntegrationConfiguration
+{
+    [CmdletBinding()]
+    param
+    (
+        [Parameter(Mandatory = $true)]
+        [System.Object] $ConfigurationData,
+
+        [System.Management.Automation.SwitchParameter] $SkipDatabaseEngineInstance
+    )
+
+    $nodes = @(Get-SqlIntegrationNode -ConfigurationData $ConfigurationData)
+
+    if ($nodes.Count -eq 0)
+    {
+        throw 'No integration target node is configured.'
+    }
+
+    $requiredProperties = @('NodeName', 'SMOModuleName', 'SMOModuleVersion', 'ImagePath', 'DriveLetter')
+
+    foreach ($account in @('SqlInstall', 'SqlAdministrator', 'SqlServicePrimary',
+        'SqlAgentServicePrimary', 'SqlServiceSecondary', 'SqlAgentServiceSecondary'))
+    {
+        $requiredProperties += '{0}AccountUserName' -f $account
+        $requiredProperties += '{0}AccountPassword' -f $account
+    }
+
+    if (-not $SkipDatabaseEngineInstance)
+    {
+        $requiredProperties += 'DatabaseEngineDefaultInstanceName', 'DatabaseEngineNamedInstanceName'
+    }
+
+    foreach ($resolvedNode in $nodes)
+    {
         foreach ($propertyName in $requiredProperties)
         {
             if ([System.String]::IsNullOrWhiteSpace([System.String] $resolvedNode[$propertyName]))
@@ -169,4 +184,116 @@ function Invoke-SqlIntegrationPreflightCheck
     }
 }
 
-Export-ModuleMember -Function @('Assert-SqlIntegrationConfiguration', 'Invoke-SqlIntegrationPreflightCheck')
+function Invoke-SqlIntegrationAccountPreflight
+{
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Converts existing disposable integration configuration values to PSCredential without logging them.')]
+    [CmdletBinding()]
+    param
+    (
+        [Parameter(Mandatory = $true)]
+        [System.Object] $ConfigurationData,
+
+        [System.Management.Automation.SwitchParameter] $SkipDatabaseEngineInstance,
+
+        [ValidateRange(1, 25)]
+        [System.Int32] $TimeoutSeconds = 25
+    )
+
+    Assert-SqlIntegrationConfiguration -ConfigurationData $ConfigurationData -SkipDatabaseEngineInstance:$SkipDatabaseEngineInstance
+    $accounts = @(foreach ($node in Get-SqlIntegrationNode -ConfigurationData $ConfigurationData)
+    {
+        # LogonUser authenticates on this computer, not on an arbitrary remote node.
+        if ($node.NodeName -notin @('localhost', '.', $env:COMPUTERNAME))
+        {
+            throw 'Account preflight requires a local integration target.'
+        }
+
+        foreach ($role in @('SqlInstall', 'SqlAdministrator', 'SqlServicePrimary',
+            'SqlAgentServicePrimary', 'SqlServiceSecondary', 'SqlAgentServiceSecondary'))
+        {
+            $logonType = 3 # Network authentication checks service passwords before setup grants service-logon rights.
+
+            if ($role -in @('SqlInstall', 'SqlAdministrator'))
+            {
+                $logonType = 2 # DSC PsDscRunAsCredential requires interactive logon rights.
+            }
+
+            [PSCustomObject] @{
+                Role = $role
+                LogonType = $logonType
+                Credential = [System.Management.Automation.PSCredential]::new(
+                    $node['{0}AccountUserName' -f $role],
+                    (ConvertTo-SecureString -String $node['{0}AccountPassword' -f $role] -AsPlainText -Force)
+                )
+            }
+        }
+    })
+
+    $probe = {
+        param ($Accounts)
+
+        $ErrorActionPreference = 'Stop'
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SqlServerDscIntegrationLogon
+{
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool LogonUserW(string user, string domain, IntPtr password,
+        int logonType, int provider, out IntPtr token);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CloseHandle(IntPtr handle);
+}
+'@
+
+        foreach ($account in $Accounts)
+        {
+            $credential = $account.Credential
+            $userName = $credential.UserName
+            $domain = '.'
+
+            if ($userName.Contains('\'))
+            {
+                $domain, $userName = $userName.Split(@([char] '\'), 2)
+            }
+            elseif ($userName.Contains('@'))
+            {
+                $domain = $null
+            }
+
+            $passwordPointer = [System.IntPtr]::Zero
+            $token = [System.IntPtr]::Zero
+
+            try
+            {
+                $passwordPointer = [System.Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($credential.Password)
+
+                if (-not [SqlServerDscIntegrationLogon]::LogonUserW(
+                    $userName, $domain, $passwordPointer, $account.LogonType, 0, [ref] $token))
+                {
+                    throw 'Windows account authentication or required logon rights were rejected.'
+                }
+            }
+            finally
+            {
+                if ($token -ne [System.IntPtr]::Zero)
+                {
+                    $null = [SqlServerDscIntegrationLogon]::CloseHandle($token)
+                }
+
+                if ($passwordPointer -ne [System.IntPtr]::Zero)
+                {
+                    [System.Runtime.InteropServices.Marshal]::ZeroFreeGlobalAllocUnicode($passwordPointer)
+                }
+            }
+        }
+    }
+
+    Invoke-SqlIntegrationPreflightCheck -Name 'Credentials' -TimeoutSeconds $TimeoutSeconds `
+        -ScriptBlock $probe -ArgumentList (, $accounts)
+}
+
+Export-ModuleMember -Function @('Assert-SqlIntegrationConfiguration', 'Invoke-SqlIntegrationPreflightCheck', 'Invoke-SqlIntegrationAccountPreflight')

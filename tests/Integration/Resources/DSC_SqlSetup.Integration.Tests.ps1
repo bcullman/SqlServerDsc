@@ -32,6 +32,7 @@ BeforeDiscovery {
 
 BeforeAll {
     Import-Module -Name (Join-Path -Path $PSScriptRoot -ChildPath '..\..\TestHelpers\CommonTestHelper.psm1')
+    Import-Module -Name (Join-Path -Path $PSScriptRoot -ChildPath '../../TestHelpers/IntegrationPreflight.psm1') -ErrorAction 'Stop'
 
     # Need to define the variables here which will be used in Pester Run.
     $script:moduleName = 'SqlServerDsc'
@@ -118,6 +119,24 @@ BeforeAll {
 
     $configFile = Join-Path -Path $PSScriptRoot -ChildPath "$($script:dscResourceName).config.ps1"
     . $configFile
+
+    Assert-SqlIntegrationConfiguration -ConfigurationData $ConfigurationData `
+        -SkipDatabaseEngineInstance:([System.Boolean] $env:SKIP_DATABASE_ENGINE_INSTANCE)
+
+    $accountPath = Join-Path -Path $TestDrive -ChildPath 'Accounts'
+    $null = DSC_SqlSetup_CreateAccounts_Config -OutputPath $accountPath -ConfigurationData $ConfigurationData
+
+    try
+    {
+        $null = Start-DscConfiguration -Path $accountPath -ComputerName 'localhost' -Wait -Verbose -Force -ErrorAction 'Stop'
+    }
+    finally
+    {
+        Wait-ForIdleLcm
+    }
+
+    Invoke-SqlIntegrationAccountPreflight -ConfigurationData $ConfigurationData `
+        -SkipDatabaseEngineInstance:([System.Boolean] $env:SKIP_DATABASE_ENGINE_INSTANCE) -Verbose
 
     # Download SQL Server media
     if (-not (Test-Path -Path $ConfigurationData.AllNodes.ImagePath))
