@@ -26,10 +26,12 @@ function Invoke-FixtureBuild
     }
     [PSCustomObject] @{
         Phase = $phase
+        ProcessId = $PID
         Paths = @($PesterPath)
         Tag = $PesterTag
         ResultFile = $BuildInfo.Pester.Configuration.TestResult.OutputPath
         PreservedWorkflow = ($null -ne $BuildInfo.BuildWorkflow)
+        SkipRemainingOnFailure = $BuildInfo.Pester.Configuration.Run.SkipRemainingOnFailure
     } | ConvertTo-Json -Compress -Depth 5 | Add-Content -LiteralPath (Join-Path $PSScriptRoot 'calls.jsonl')
     if ($Tasks -eq 'test')
     {
@@ -59,6 +61,12 @@ Invoke-FixtureBuild
         Test-Path -LiteralPath (Join-Path $fixtureRoot 'output/testResults/NUnit_IntegrationSetup.xml') | Should-BeTrue
     }
 
+    It 'Does not execute tests when dot-sourced by build task discovery' {
+        . $runnerPath -RepositoryRoot $fixtureRoot -TestConfiguration 'Integration_SQL2019' -ResourceTestPath $resourcePaths
+
+        Test-Path -LiteralPath (Join-Path $fixtureRoot 'calls.jsonl') | Should-BeFalse
+    }
+
     It 'Stops before setup if build initialization fails' {
         Set-Content -LiteralPath $fixtureControl -Value 'Bootstrap'
 
@@ -81,6 +89,47 @@ Invoke-FixtureBuild
         $calls[2].PreservedWorkflow | Should-BeTrue
         Test-Path -LiteralPath (Join-Path $fixtureRoot 'output/testResults/NUnit_IntegrationSetup.xml') | Should-BeTrue
         Test-Path -LiteralPath (Join-Path $fixtureRoot 'output/testResults/NUnit_IntegrationResources.xml') | Should-BeTrue
+    }
+
+    It 'Resolves its default repository root when the pipeline does not supply one' {
+        $fixtureBuildFolder = Join-Path -Path $fixtureRoot -ChildPath '.build'
+        $null = New-Item -Path $fixtureBuildFolder -ItemType Directory
+        $fixtureRunner = Join-Path -Path $fixtureBuildFolder -ChildPath 'Invoke-SqlResourceIntegrationTests.ps1'
+        Copy-Item -LiteralPath $runnerPath -Destination $fixtureRunner
+
+        # A wrong-root regression must hit a harmless fixture, never the real build.
+        $otherRoot = Join-Path -Path $fixtureRoot -ChildPath 'OtherCheckout'
+        $null = New-Item -Path $otherRoot -ItemType Directory
+        Set-Content -LiteralPath (Join-Path $otherRoot 'build.ps1') -Value "function Invoke-UnexpectedBuild { throw 'Runner selected the working directory instead of its checkout.' }; Invoke-UnexpectedBuild"
+        Push-Location -LiteralPath $otherRoot
+
+        try
+        {
+            & $fixtureRunner -TestConfiguration 'Integration_SQL2019' -ResourceTestPath $resourcePaths
+        }
+        finally
+        {
+            Pop-Location
+        }
+
+        $calls = @(Get-Content -LiteralPath (Join-Path $fixtureRoot 'calls.jsonl') | ConvertFrom-Json)
+        ($calls.Phase -join ',') | Should-Be 'Bootstrap,Setup,Resources'
+    }
+
+    It 'Stops remaining setup tests after a failure without changing the resource policy' {
+        $originalConfig = Get-Content -LiteralPath (Join-Path $fixtureRoot 'build.yaml') -Raw | ConvertFrom-Yaml
+        & $runnerPath -RepositoryRoot $fixtureRoot -TestConfiguration 'Integration_SQL2019' -ResourceTestPath $resourcePaths
+
+        $calls = @(Get-Content -LiteralPath (Join-Path $fixtureRoot 'calls.jsonl') | ConvertFrom-Json)
+        $calls[1].SkipRemainingOnFailure | Should-Be 'Run'
+        ($calls[2].SkipRemainingOnFailure -eq $originalConfig.Pester.Configuration.Run.SkipRemainingOnFailure) | Should-BeTrue
+    }
+
+    It 'Isolates setup and resources in different worker processes' {
+        & $runnerPath -RepositoryRoot $fixtureRoot -TestConfiguration 'Integration_SQL2019' -ResourceTestPath $resourcePaths
+
+        $calls = @(Get-Content -LiteralPath (Join-Path $fixtureRoot 'calls.jsonl') | ConvertFrom-Json)
+        ($calls[1].ProcessId -ne $calls[2].ProcessId) | Should-BeTrue
     }
 
     It 'Propagates a resource failure and preserves both phase result files' {

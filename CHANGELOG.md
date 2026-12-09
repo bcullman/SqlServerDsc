@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - SqlServerDsc
+  - Check integration account credentials before downloading SQL media and stop
+    dependent SQL resource integration tests when setup fails.
+    ([issue #2506](https://github.com/dsccommunity/SqlServerDsc/issues/2506))
   - Download SQL Server Developer ISOs directly in integration prerequisites
     so an unresponsive media bootstrapper cannot block the test matrix.
   - Restore build dependencies from the configured repository so that

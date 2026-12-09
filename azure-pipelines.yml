@@ -879,10 +879,9 @@ stages:
             name: cleanCIWorker
             displayName: 'Clean CI worker'
           - powershell: |
-              ./build.ps1 -Tasks test -CodeCoverageThreshold 0 -PesterTag $(TEST_CONFIGURATION) -PesterPath @(
+              ./.build/Invoke-SqlResourceIntegrationTests.ps1 -TestConfiguration $(TEST_CONFIGURATION) -ResourceTestPath @(
                   # Run the integration tests in a specific group order.
-                  # Group 1
-                  'tests/Integration/Resources/DSC_SqlSetup.Integration.Tests.ps1'
+                  # Setup runs first in the shared runner.
                   # Group 2
                   'tests/Integration/Resources/DSC_SqlAgentAlert.Integration.Tests.ps1'
                   'tests/Integration/Resources/DSC_SqlLogin.Integration.Tests.ps1'
@@ -977,10 +976,9 @@ stages:
             name: cleanCIWorker
             displayName: 'Clean CI worker'
           - powershell: |
-              ./build.ps1 -Tasks test -CodeCoverageThreshold 0 -PesterTag $(TEST_CONFIGURATION) -PesterPath @(
+              ./.build/Invoke-SqlResourceIntegrationTests.ps1 -TestConfiguration $(TEST_CONFIGURATION) -ResourceTestPath @(
                   # Run the integration tests in a specific group order.
-                  # Group 1
-                  'tests/Integration/Resources/DSC_SqlSetup.Integration.Tests.ps1'
+                  # Setup runs first in the shared runner.
                   # Group 2
                   'tests/Integration/Resources/DSC_SqlAgentAlert.Integration.Tests.ps1'
                   'tests/Integration/Resources/DSC_SqlLogin.Integration.Tests.ps1'

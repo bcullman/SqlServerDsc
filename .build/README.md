@@ -2,6 +2,34 @@
 
 Documentation for the SqlServerDsc module build and pipeline scripts.
 
+## `Invoke-SqlResourceIntegrationTests.ps1`
+
+The normal and dbatools SQL resource integration jobs use this runner to execute
+`DSC_SqlSetup.Integration.Tests.ps1` before the remaining resource files. Failed
+setup throws and prevents the resource phase from starting. The resource paths
+remain in the dependency order supplied by the pipeline, using its selected tag.
+The setup invocation uses Pester's stop-on-first-failure policy, while retaining
+cleanup hooks. The resource invocation keeps the original failure policy.
+
+Setup checks the configured accounts before downloading media. This early check
+does not establish SQL permissions, SMO connectivity or later service readiness.
+The account checkpoint has a bounded probe budget; installation and the complete
+resource suite retain their existing job timeout behavior.
+
+Each phase runs in a fresh worker process so test assemblies and module state are
+not carried into the next build invocation. Workers are stopped and removed when
+the phase completes or fails. The runner can be dot-sourced by build task discovery
+without executing tests.
+
+The runner loads the complete existing `build.yaml` and changes only the NUnit
+output filename for each phase: `NUnit_IntegrationSetup.xml` and
+`NUnit_IntegrationResources.xml`, beneath the existing test-results directory.
+The pipeline still publishes results after success or failure. Already-running
+independent matrix jobs are not cancelled when another job fails.
+
+See [issue #2506](https://github.com/dsccommunity/SqlServerDsc/issues/2506) for the
+early-failure goal and required validation evidence.
+
 ## `Test-ShouldRunDscResourceIntegrationTests.ps1`
 
 This script dynamically determines whether DSC resource integration tests
